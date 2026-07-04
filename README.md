@@ -1,131 +1,147 @@
 # Data Cleaning Agent
 
-An AI-powered data cleaning agent that automatically cleans messy datasets using LangChain and LangGraph. The agent uses an LLM to generate and execute Python code for common data cleaning tasks like handling missing values, removing duplicates, and dropping low-quality columns.
+An AI-powered data cleaning agent that automatically cleans messy datasets using LangChain and LangGraph. The agent uses an LLM to generate and execute Python cleaning code, with a Streamlit UI for interactive cleaning, configuration, and review.
 
 ## How It Works
 
-The agent follows a simple workflow:
-1. **Analyze**: Examines your dataset structure and identifies data quality issues
-2. **Generate**: Uses an LLM to create custom Python cleaning code based on the data
-3. **Execute**: Runs the generated code to clean your data
-4. **Retry**: Automatically fixes errors if the generated code fails (up to 3 attempts)
+The agent follows a LangGraph workflow with three nodes:
 
-This approach combines the flexibility of LLMs with the reliability of pandas operations.
+1. **Generate** — LLM writes a `data_cleaner()` function based on your data profile and settings
+2. **Execute** — Runs the generated code on your DataFrame
+3. **Fix & retry** — If execution fails, the LLM repairs the code (up to 3 attempts)
+
+This combines the flexibility of LLMs with the reliability of pandas operations. The workflow graph can be viewed in the UI and is saved to `outputs/workflow_graph.png`.
+
+## Features
+
+### Cleaning capabilities
+
+Configure these from the Streamlit sidebar (or via `CleaningConfig` in code):
+
+| Option | Description |
+|---|---|
+| Drop high-missing columns | Remove columns above a missing % threshold (default 40%) |
+| Impute missing values | Mean/median for **numeric** columns only; text columns stay null |
+| Remove duplicates | Drop duplicate rows |
+| Outlier detection | IQR (1.5× Tukey fences) or z-score (|z| > 3.0) on numeric columns |
+| Outlier action | **Cap** (winsorize), **flag** (add `_outlier` column), or **remove** rows |
+| Standardize dtypes | Convert numeric-string columns; keep text columns as strings |
+| Rename columns | snake_case column names |
+| Custom instructions | Free-text rules that run **first** (e.g. "Keep only New York rows") |
+
+Outlier thresholds are fixed to standard practice (1.5×IQR and z = 3.0) and passed explicitly to the LLM so results are consistent across runs.
+
+### Streamlit UI
+
+- **Dataset snapshot** — row counts, duplicates, missing cells, per-column previews and data-quality notes
+- **Cleaning summary** — spot-check diff with cell changes, removed rows, and row-level detail
+- **Full cleaned output** — entire cleaned DataFrame (not just a preview)
+- **Generated code** — inspect the LLM-written cleaning function
+- **Workflow diagram** — LangGraph node/edge visualization
+- **Download** — export cleaned CSV and changes CSV
+
+### Python API
+
+Use programmatically or in pipelines:
+
+```python
+import pandas as pd
+from langchain_openai import ChatOpenAI
+from data_cleaning_agent import CleaningConfig, LightweightDataCleaningAgent
+
+llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+
+config = CleaningConfig(
+    detect_outliers=True,
+    outlier_method="iqr",      # or "zscore"
+    outlier_action="cap",        # or "flag", "remove"
+    impute_missing=True,
+    remove_duplicates=True,
+    standardize_dtypes=True,
+    rename_columns=True,
+)
+
+agent = LightweightDataCleaningAgent(model=llm, cleaning_config=config, log=True)
+
+df = pd.read_csv("data/sample_data.csv")
+
+agent.invoke_agent(
+    data_raw=df,
+    user_instructions="Keep only Sales department rows",
+)
+
+cleaned_df = agent.get_data_cleaned()
+report = agent.get_cleaning_report()   # steps + spot_check diff
+code = agent.get_data_cleaner_function()
+```
+
+Generated code is saved to `logs/data_cleaner.py` when `log=True`.
 
 ## Setup
 
 ### Prerequisites
 
-- **Python 3.9 or higher** (3.9, 3.10, 3.11, 3.12, or 3.13) - **Note**: Python 3.9.7 is not supported due to a Streamlit compatibility issue
-- **Poetry** (dependency manager)
-- **OpenAI API Key**
+- **Python 3.9+** (not 3.9.7 — Streamlit compatibility issue)
+- **Poetry**
+- **OpenAI API key**
 
-### Installation Steps
-
-1. **Install Poetry** (if not already installed):
-   
-   **Windows (PowerShell)**:
-   ```powershell
-   (Invoke-WebRequest -Uri https://install.python-poetry.org -UseBasicParsing).Content | py -
-   ```
-   
-   **macOS/Linux**:
-   ```bash
-   curl -sSL https://install.python-poetry.org | python3 -
-   ```
-   
-   After installation, restart your terminal. If `poetry` command is not found:
-   - **Windows**: Add `%APPDATA%\Python\Scripts` to your system PATH
-   - **macOS/Linux**: Add `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc` or `~/.zshrc`
-
-2. **Install dependencies**:
-   ```bash
-   poetry install
-   ```
-   
-   This will install all dependencies with the exact versions specified in `poetry.lock`, ensuring consistency across all environments.
-
-3. **Set up your OpenAI API key**:
-   
-   **Windows**:
-   ```powershell
-   copy .env.example .env
-   ```
-   
-   **macOS/Linux**:
-   ```bash
-   cp .env.example .env
-   ```
-   
-   Then edit `.env` and add your OpenAI API key:
-   ```
-   OPENAI_API_KEY=sk-your-key-here
-   ```
-
-### Multiple Python Versions?
-
-If you have multiple Python versions installed and want to use a specific one:
+### Install
 
 ```bash
-# Tell Poetry which Python to use
-poetry env use python3.11  # or python3.9, python3.10, python3.12, etc.
+poetry install
+cp .env.example .env   # then add your OPENAI_API_KEY
+```
 
-# Then install dependencies
+If you have multiple Python versions:
+
+```bash
+poetry env use python3.11
 poetry install
 ```
 
-Poetry will create a virtual environment with your chosen Python version.
-
 ## Usage
 
-### Streamlit Web Interface
-
-The easiest way to use the agent is through the web interface:
+### Streamlit (local)
 
 ```bash
 poetry run streamlit run app.py
 ```
 
-Then:
-1. Upload your CSV file
-2. Click "Clean Data"
-3. Download the cleaned dataset
+Open http://localhost:8501, upload a CSV, adjust sidebar options, and click **Clean Data**.
 
-### Python API
+Sample data is included at `data/sample_data.csv`.
 
-For programmatic use or integration into data pipelines:
+### Docker
 
-```python
-import pandas as pd
-from langchain_openai import ChatOpenAI
-from data_cleaning_agent import LightweightDataCleaningAgent
+**Prerequisites:** Docker Desktop running.
 
-# Initialize the agent with an LLM
-llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
-agent = LightweightDataCleaningAgent(model=llm)
+Build the image:
 
-# Load your messy data
-df = pd.read_csv("your_data.csv")
-
-# Run the cleaning agent
-agent.invoke_agent(data_raw=df)
-
-# Get the cleaned dataset
-cleaned_df = agent.get_data_cleaned()
-
-# Save or use the cleaned data
-cleaned_df.to_csv("cleaned_data.csv", index=False)
+```bash
+docker build -t data-cleaning-agent .
 ```
 
-**Optional: Provide custom instructions**
+Run with your API key from `.env`:
 
-```python
-# Give specific cleaning instructions to the agent
-agent.invoke_agent(
-    data_raw=df,
-    user_instructions="Remove columns with more than 30% missing values and standardize date formats"
-)
+```bash
+docker run -p 8501:8501 --env-file .env data-cleaning-agent
 ```
+
+Open http://localhost:8501.
+
+To run in the background:
+
+```bash
+docker run -d -p 8501:8501 --env-file .env --name cleaning-agent data-cleaning-agent
+```
+
+Stop and remove:
+
+```bash
+docker stop cleaning-agent && docker rm cleaning-agent
+```
+
+A `.streamlit/config.toml` is **not required** — the Dockerfile sets `0.0.0.0:8501` via environment variables and command-line flags.
 
 ## Project Structure
 
@@ -133,12 +149,35 @@ agent.invoke_agent(
 data-cleaning-agent/
 ├── data_cleaning_agent/
 │   ├── __init__.py
-│   ├── data_cleaning_agent.py  # Main agent class
-│   └── utils.py                # Utility functions
-├── app.py                      # Streamlit interface
-├── pyproject.toml              # Dependencies configuration
-├── poetry.lock                 # Locked dependency versions
+│   ├── data_cleaning_agent.py   # Agent, CleaningConfig, LangGraph workflow
+│   └── utils.py                 # Profiling, spot-check diff, graph helpers
+├── app.py                       # Streamlit UI
+├── data/
+│   └── sample_data.csv
+├── outputs/
+│   └── workflow_graph.png       # Saved on first graph render
+├── logs/
+│   └── data_cleaner.py          # Generated cleaning code (when log=True)
+├── Dockerfile
+├── .dockerignore
+├── pyproject.toml
+├── poetry.lock
 └── README.md
 ```
 
-**Important**: The `poetry.lock` file is committed to ensure all users get identical, tested dependency versions.
+## Outputs
+
+| Path | Description |
+|---|---|
+| `outputs/workflow_graph.png` | LangGraph workflow diagram |
+| `logs/data_cleaner.py` | Last generated cleaning function |
+| Streamlit download | Cleaned CSV and changes CSV |
+
+## Notes
+
+- The LLM generates cleaning code; sidebar toggles and custom instructions shape the prompt.
+- **Spot check** (in the UI) compares raw vs cleaned data programmatically — use it to verify changes.
+- Text columns (`name`, `city`, `department`, etc.) are never imputed or converted to numeric.
+- Outlier detection applies to numeric columns only.
+
+The `poetry.lock` file is committed for reproducible dependency versions across local and Docker environments.
